@@ -1,63 +1,177 @@
 import React from "react";
+import { DEFAULT_PORTFOLIO_DATA } from "../lib/portfolio-core.mjs";
+import AdminPortalPage from "./components/AdminPortalPage";
+import ConciergePanel from "./components/ConciergePanel";
 
-const GITHUB_LINK = "https://github.com/b-sai-roshan";
 const BASE_URL = import.meta.env.BASE_URL;
 const PROFILE_IMAGE = `${BASE_URL}my-photo.jpg`;
-const RESUME_LINK = `${BASE_URL}resume.pdf`;
+const FALLBACK_RESUME_LINK = `${BASE_URL}resume.pdf`;
+const OWNER_TOKEN_STORAGE_KEY = "sai_owner_studio_token";
 
-const learningAreas = [
-  {
-    title: "AI-Assisted Website Creation",
-    type: "Current Focus",
-    description:
-      "Exploring how AI tools can speed up planning, design ideas, content creation, and website building workflows.",
-    stack: ["AI Tools", "Website Planning", "Creative Thinking"]
-  },
-  {
-    title: "Frontend Learning Journey",
-    type: "Student Growth",
-    description:
-      "Building a foundation in web development by learning how modern websites are structured, styled, and presented.",
-    stack: ["HTML", "CSS", "React Basics"]
-  },
-  {
-    title: "Leadership and Team Coordination",
-    type: "Personal Strength",
-    description:
-      "Bringing confidence, communication, and responsibility into collaborative work, especially in team-based environments.",
-    stack: ["Leadership", "Communication", "Collaboration"]
-  }
-];
-
-const skills = [
-  "AI Tools",
-  "UI Design",
-  "Website Creation",
-  "Web Development",
-  "Team Coordination",
-  "Leadership"
-];
-
-const strengths = [
-  {
-    title: "Fast Learner",
-    description:
-      "I adapt quickly, learn new tools with curiosity, and improve by building consistently."
-  },
-  {
-    title: "AI-First Thinking",
-    description:
-      "I enjoy using AI to explore ideas, improve workflows, and create better digital experiences."
-  },
-  {
-    title: "Team Leadership",
-    description:
-      "I communicate clearly, coordinate well with people, and feel confident taking responsibility."
-  }
-];
+function checkIsAdminRoute() {
+  if (typeof window === "undefined") return false;
+  const path = window.location.pathname.replace(/\/+$/, "");
+  const hash = window.location.hash.toLowerCase();
+  return path === "/admin" || hash === "#admin" || hash === "#owner";
+}
 
 export default function App() {
-  const [entered, setEntered] = React.useState(false);
+  const [isAdminRoute, setIsAdminRoute] = React.useState(checkIsAdminRoute);
+  const [entered, setEntered] = React.useState(() => checkIsAdminRoute());
+
+  const [portfolio, setPortfolio] = React.useState(DEFAULT_PORTFOLIO_DATA);
+  const [status, setStatus] = React.useState({
+    hasGeminiKey: false,
+    hasSheetWebhook: false,
+    hasResume: false,
+    isLocalDev: true
+  });
+
+  const [workFilter, setWorkFilter] = React.useState("All");
+  const [lightboxItem, setLightboxItem] = React.useState(null);
+
+  const [ownerToken, setOwnerToken] = React.useState(() => {
+    if (typeof window !== "undefined") {
+      return window.localStorage.getItem(OWNER_TOKEN_STORAGE_KEY) || "";
+    }
+    return "";
+  });
+
+  const loadPortfolio = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/portfolio");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.portfolio) setPortfolio(data.portfolio);
+      if (data.status) setStatus(data.status);
+    } catch {
+      // Fallback gracefully to DEFAULT_PORTFOLIO_DATA
+    }
+  }, []);
+
+  React.useEffect(() => {
+    loadPortfolio();
+  }, [loadPortfolio]);
+
+  React.useEffect(() => {
+    function onPopState() {
+      const admin = checkIsAdminRoute();
+      setIsAdminRoute(admin);
+      if (admin) setEntered(true);
+    }
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("hashchange", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("hashchange", onPopState);
+    };
+  }, []);
+
+  // Verify stored token silently on mount
+  React.useEffect(() => {
+    if (!ownerToken) return;
+    fetch("/api/auth", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${ownerToken}`
+      },
+      body: JSON.stringify({ action: "verify" })
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.authenticated) {
+          handleOwnerTokenChange("");
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const openAdminPortal = React.useCallback((e) => {
+    if (e) e.preventDefault();
+    if (typeof window !== "undefined") {
+      window.history.pushState({}, "", "/admin");
+    }
+    setIsAdminRoute(true);
+    setEntered(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const backToPublicSite = React.useCallback(() => {
+    if (typeof window !== "undefined") {
+      window.history.pushState({}, "", "/");
+    }
+    setIsAdminRoute(false);
+    setEntered(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  // Keyboard shortcut Ctrl+Shift+O to jump to /admin
+  React.useEffect(() => {
+    function onKeyDown(e) {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        openAdminPortal();
+      }
+      if (e.key === "Escape") {
+        setLightboxItem(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openAdminPortal]);
+
+  function handleOwnerTokenChange(nextToken) {
+    setOwnerToken(nextToken);
+    if (typeof window !== "undefined") {
+      if (nextToken) {
+        window.localStorage.setItem(OWNER_TOKEN_STORAGE_KEY, nextToken);
+      } else {
+        window.localStorage.removeItem(OWNER_TOKEN_STORAGE_KEY);
+      }
+    }
+  }
+
+  function handlePortfolioUpdated(nextPortfolio) {
+    if (nextPortfolio) {
+      setPortfolio(nextPortfolio);
+    } else {
+      loadPortfolio();
+    }
+  }
+
+  if (isAdminRoute) {
+    return (
+      <AdminPortalPage
+        portfolio={portfolio}
+        status={status}
+        onPortfolioUpdated={handlePortfolioUpdated}
+        ownerToken={ownerToken}
+        onOwnerTokenChange={handleOwnerTokenChange}
+        onBackToSite={backToPublicSite}
+        profileImage={PROFILE_IMAGE}
+      />
+    );
+  }
+
+  const { profile, requirements, skills, learningAreas, strengths, works, moments } = portfolio;
+  const resumeHref = profile.resumeUrl || FALLBACK_RESUME_LINK;
+
+  const workCategories = [
+    "All",
+    ...Array.from(new Set((works || []).map((w) => w.category).filter(Boolean)))
+  ];
+  const visibleWorks =
+    workFilter === "All"
+      ? works || []
+      : (works || []).filter((w) => w.category === workFilter);
+
+  const jumpToConcierge = () => {
+    setEntered(true);
+    setTimeout(() => {
+      document.getElementById("concierge")?.scrollIntoView({ behavior: "smooth" });
+    }, 60);
+  };
 
   return (
     <div className="app-shell">
@@ -67,13 +181,12 @@ export default function App() {
           <div className="welcome-orb orb-two" />
           <div className="welcome-card">
             <div className="welcome-photo-ring">
-              <img src={PROFILE_IMAGE} alt="B Sai Roshan profile" />
+              <img src={PROFILE_IMAGE} alt={`${profile.name} profile`} />
             </div>
-            <p className="welcome-tag">Welcome to my portfolio</p>
-            <h1>B Sai Roshan</h1>
+            <p className="welcome-tag">{requirements.primaryStatus}</p>
+            <h1>{profile.name}</h1>
             <p className="welcome-copy">
-              AI-focused student, web development learner, and confident future
-              team player.
+              AI-focused student, web development learner, and confident future team player.
             </p>
             <div className="welcome-actions">
               <button
@@ -83,9 +196,16 @@ export default function App() {
               >
                 Enter Website
               </button>
+              <button
+                className="button ghost"
+                type="button"
+                onClick={jumpToConcierge}
+              >
+                Ask My AI Concierge
+              </button>
               <a
                 className="button ghost"
-                href={GITHUB_LINK}
+                href={profile.github}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -102,9 +222,11 @@ export default function App() {
 
         <header className="hero">
           <nav className="topbar">
-            <span className="brand">B Sai Roshan</span>
+            <span className="brand">{profile.name}</span>
             <div className="nav-links">
-              <a href="#projects">Journey</a>
+              <a href="#works">Works</a>
+              <a href="#moments">Moments</a>
+              <a href="#concierge">AI Concierge</a>
               <a href="#about">About</a>
               <a href="#contact">Contact</a>
             </div>
@@ -112,85 +234,224 @@ export default function App() {
 
           <div className="hero-grid">
             <section className="hero-copy">
-              <p className="eyebrow">Student Portfolio | Bangalore</p>
+              <p className="eyebrow">Student Portfolio | {profile.location}</p>
               <h1>
                 <span>AI-focused student.</span>
                 <span>Creative builder.</span>
                 <span>Future-ready teammate.</span>
               </h1>
-              <p className="hero-text">
-                I am Sai Roshan from Bangalore, currently studying B.Tech in
-                Artificial Intelligence and Machine Learning at S-VYASA Deemed
-                to be University. I enjoy using AI for UI ideas, website
-                creation, and learning how modern digital products are designed
-                and built.
-              </p>
+              <p className="hero-text">{profile.bio}</p>
               <div className="hero-highlights">
-                <span>AIML Student</span>
+                <span className="highlight-active">{requirements.primaryStatus}</span>
+                <span>AIML Student · S-VYASA</span>
                 <span>AI + Web Development</span>
-                <span>Open to Learning</span>
               </div>
               <div className="hero-actions">
-                <a className="button primary" href="#projects">
-                  Explore My Journey
+                <a className="button primary" href="#concierge">
+                  Talk to My Trained AI
+                </a>
+                <a className="button ghost" href="#works">
+                  Explore Works
                 </a>
                 <a
                   className="button ghost"
-                  href={GITHUB_LINK}
+                  href={profile.github}
                   target="_blank"
                   rel="noreferrer"
                 >
                   GitHub
                 </a>
-                <a
-                  className="button ghost"
-                  href={RESUME_LINK}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  View Resume
-                </a>
+                {status.hasResume && (
+                  <a
+                    className="button ghost"
+                    href={resumeHref}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    View Resume
+                  </a>
+                )}
               </div>
             </section>
 
             <aside className="hero-panel">
               <div className="profile-card">
                 <div className="profile-visual">
-                  <img src={PROFILE_IMAGE} alt="B Sai Roshan portrait" />
+                  <img src={PROFILE_IMAGE} alt={`${profile.name} portrait`} />
                 </div>
-                <p className="focus-label">Welcome to my portfolio</p>
-                <h3>B Sai Roshan</h3>
+                <p className="focus-label">{requirements.primaryStatus}</p>
+                <h3>{profile.name}</h3>
                 <p className="profile-copy">
-                  B.Tech AIML student exploring AI, web development, UI ideas,
-                  and better digital experiences.
+                  {profile.degree} student exploring AI, web development, UI ideas, and better
+                  digital experiences.
                 </p>
               </div>
               <div className="stats-grid">
                 <article>
-                  <strong>03</strong>
-                  <span>Learning areas</span>
+                  <strong>{String((works?.length || 0) + (moments?.length || 0)).padStart(2, "0")}</strong>
+                  <span>Works & Moments</span>
                 </article>
                 <article>
-                  <strong>06</strong>
+                  <strong>{String(skills?.length || 0).padStart(2, "0")}</strong>
                   <span>Core skills</span>
                 </article>
                 <article>
-                  <strong>01</strong>
-                  <span>Goal: grow and contribute</span>
+                  <strong>24/7</strong>
+                  <span>AI Concierge ready</span>
                 </article>
               </div>
               <div className="focus-card">
-                <p className="focus-label">Current Direction</p>
-                <h3>
-                  Building a strong foundation in AI, UI thinking, and web
-                  development.
-                </h3>
+                <p className="focus-label">Current Requirement</p>
+                <h3>{requirements.summaryNote}</h3>
               </div>
             </aside>
           </div>
         </header>
 
         <main>
+          <section className="section" id="works">
+            <div className="section-heading-row">
+              <div className="section-heading">
+                <p className="eyebrow">Portfolio Showcase</p>
+                <h2>Selected Works & Projects</h2>
+              </div>
+              {workCategories.length > 1 && (
+                <div className="filter-row">
+                  {workCategories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={workFilter === cat ? "active" : ""}
+                      onClick={() => setWorkFilter(cat)}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {visibleWorks.length === 0 ? (
+              <div className="empty-showcase-card">
+                <div>
+                  <p className="project-type">Curating Projects</p>
+                  <h3>New projects, UI builds & certificates are on the way</h3>
+                  <p>
+                    Explore my current learning focus below or ask my AI Concierge about what I
+                    am actively building right now.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="works-grid">
+                {visibleWorks.map((work) => (
+                  <article
+                    className="work-card"
+                    key={work.id}
+                    onClick={() => setLightboxItem({ kind: "work", item: work })}
+                  >
+                    {work.imageUrl && (
+                      <div className="work-media">
+                        <img src={work.imageUrl} alt={work.title} />
+                      </div>
+                    )}
+                    <div className="work-body">
+                      <div className="work-meta-line">
+                        <span className="project-type">{work.category}</span>
+                        {work.date && <span className="work-date">{work.date}</span>}
+                      </div>
+                      <h3>{work.title}</h3>
+                      <p>{work.description}</p>
+                      {work.tags?.length > 0 && (
+                        <div className="tag-row">
+                          {work.tags.map((tag) => (
+                            <span key={tag}>{tag}</span>
+                          ))}
+                        </div>
+                      )}
+                      {(work.liveUrl || work.githubUrl) && (
+                        <div
+                          className="work-links"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {work.liveUrl && (
+                            <a href={work.liveUrl} target="_blank" rel="noreferrer">
+                              Live Demo ↗
+                            </a>
+                          )}
+                          {work.githubUrl && (
+                            <a href={work.githubUrl} target="_blank" rel="noreferrer">
+                              GitHub ↗
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="section" id="moments">
+            <div className="section-heading">
+              <p className="eyebrow">Out & About</p>
+              <h2>Moments, Visits & Events</h2>
+            </div>
+
+            {!moments || moments.length === 0 ? (
+              <div className="empty-showcase-card">
+                <div>
+                  <p className="project-type">Photo Journal</p>
+                  <h3>Campus visits, tech meetups & real-world experiences</h3>
+                  <p>
+                    Snapshots and stories from hackathons, tech events, and campus visits will
+                    appear in this gallery.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="moments-grid">
+                {moments.map((moment) => (
+                  <article
+                    className="moment-card"
+                    key={moment.id}
+                    onClick={() => setLightboxItem({ kind: "moment", item: moment })}
+                  >
+                    {moment.imageUrl && (
+                      <div className="moment-media">
+                        <img src={moment.imageUrl} alt={moment.title} />
+                      </div>
+                    )}
+                    <div className="moment-body">
+                      <div className="work-meta-line">
+                        <span className="project-type">{moment.category || "Moment"}</span>
+                        {moment.date && <span className="work-date">{moment.date}</span>}
+                      </div>
+                      <h3>{moment.title}</h3>
+                      {moment.location && (
+                        <p className="moment-location">📍 {moment.location}</p>
+                      )}
+                      {moment.caption && <p>{moment.caption}</p>}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="section" id="concierge">
+            <div className="section-heading">
+              <p className="eyebrow">Interactive Intelligence</p>
+              <h2>Ask {profile.shortName}'s Trained AI Concierge</h2>
+            </div>
+            <ConciergePanel
+              portfolio={portfolio}
+              status={status}
+              profileImage={PROFILE_IMAGE}
+            />
+          </section>
+
           <section className="section" id="projects">
             <div className="section-heading">
               <p className="eyebrow">Current Journey</p>
@@ -237,18 +498,8 @@ export default function App() {
 
             <div className="about-grid">
               <div className="about-copy">
-                <p>
-                  I am very comfortable working with AI-based tools and using
-                  them to support design, web development, and website
-                  creation. I enjoy learning quickly and improving my technical
-                  skills step by step.
-                </p>
-                <p>
-                  I am confident in handling responsibility, managing a team,
-                  and coordinating with others smoothly. I connect easily with
-                  people, communicate well, and like contributing with both
-                  creativity, discipline, and leadership.
-                </p>
+                <p>{profile.aboutParagraph1}</p>
+                <p>{profile.aboutParagraph2}</p>
               </div>
 
               <div className="skills-card">
@@ -269,25 +520,116 @@ export default function App() {
             </div>
 
             <div className="contact-card">
-              <p>
-                I am looking to keep learning, grow through real work, and
-                connect with opportunities related to AI, technology, and web
-                development.
-              </p>
+              <p>{requirements.availability}</p>
               <div className="contact-links">
-                <a href="mailto:rsai98849@gmail.com">rsai98849@gmail.com</a>
-                <a href="tel:9108545253">+91 9108545253</a>
-                <a href={GITHUB_LINK} target="_blank" rel="noreferrer">
+                <a href={`mailto:${profile.email}`}>{profile.email}</a>
+                <a href={`tel:${profile.phone.replace(/\s+/g, "")}`}>{profile.phone}</a>
+                <a href={profile.github} target="_blank" rel="noreferrer">
                   GitHub
                 </a>
-                <a href={RESUME_LINK} target="_blank" rel="noreferrer">
-                  Resume
-                </a>
+                {profile.linkedin && (
+                  <a href={profile.linkedin} target="_blank" rel="noreferrer">
+                    LinkedIn
+                  </a>
+                )}
+                {status.hasResume && (
+                  <a href={resumeHref} target="_blank" rel="noreferrer">
+                    Resume
+                  </a>
+                )}
               </div>
             </div>
           </section>
         </main>
+
+        <footer className="site-footer">
+          <span>
+            © {new Date().getFullYear()} {profile.name} · {profile.location}
+          </span>
+          <a
+            href="/admin"
+            className="owner-entry-btn"
+            onClick={openAdminPortal}
+            title="Private Admin Portal"
+          >
+            🔒 Admin Portal
+          </a>
+        </footer>
       </div>
+
+      {entered && (
+        <button
+          type="button"
+          className="floating-concierge-pill"
+          onClick={jumpToConcierge}
+        >
+          <span className="live-dot-inline" />
+          Ask Sai's AI
+        </button>
+      )}
+
+      {lightboxItem && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setLightboxItem(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-close lightbox-close"
+              onClick={() => setLightboxItem(null)}
+              aria-label="Close preview"
+            >
+              ✕
+            </button>
+            {lightboxItem.item.imageUrl && (
+              <img
+                className="lightbox-img"
+                src={lightboxItem.item.imageUrl}
+                alt={lightboxItem.item.title}
+              />
+            )}
+            <div className="lightbox-content">
+              <p className="project-type">{lightboxItem.item.category}</p>
+              <h3>{lightboxItem.item.title}</h3>
+              {lightboxItem.item.location && (
+                <p className="moment-location">
+                  📍 {lightboxItem.item.location}
+                  {lightboxItem.item.date ? ` · ${lightboxItem.item.date}` : ""}
+                </p>
+              )}
+              <p>
+                {lightboxItem.kind === "moment"
+                  ? lightboxItem.item.caption
+                  : lightboxItem.item.description}
+              </p>
+              {lightboxItem.item.tags?.length > 0 && (
+                <div className="tag-row">
+                  {lightboxItem.item.tags.map((t) => (
+                    <span key={t}>{t}</span>
+                  ))}
+                </div>
+              )}
+              {(lightboxItem.item.liveUrl || lightboxItem.item.githubUrl) && (
+                <div className="work-links" style={{ marginTop: "1rem" }}>
+                  {lightboxItem.item.liveUrl && (
+                    <a href={lightboxItem.item.liveUrl} target="_blank" rel="noreferrer">
+                      Live Demo ↗
+                    </a>
+                  )}
+                  {lightboxItem.item.githubUrl && (
+                    <a href={lightboxItem.item.githubUrl} target="_blank" rel="noreferrer">
+                      GitHub ↗
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

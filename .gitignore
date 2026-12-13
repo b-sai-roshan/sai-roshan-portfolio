@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+.data
+.netlify
+*.log
+
+sai-roshan-portfolio-main/
